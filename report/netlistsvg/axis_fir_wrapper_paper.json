@@ -1,0 +1,131 @@
+{
+  "modules": {
+    "axis_fir_wrapper_paper": {
+      "attributes": { "top": 1 },
+      "ports": {
+        "filter_select_i[1:0]": { "direction": "input", "bits": [2,3] },
+        "filter_enable_i": { "direction": "input", "bits": [4] },
+        "s_data[31:0]": { "direction": "input", "bits": [10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41] },
+        "s_valid": { "direction": "input", "bits": [42] },
+        "s_ready": { "direction": "output", "bits": [43] },
+        "s_tlast": { "direction": "input", "bits": [44] },
+        "m_data[31:0]": { "direction": "output", "bits": [50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81] },
+        "m_valid": { "direction": "output", "bits": [82] },
+        "m_ready": { "direction": "input", "bits": [83] },
+        "m_tlast": { "direction": "output", "bits": [84] }
+      },
+      "cells": {
+        "switch_synchronizers": {
+          "type": "2FF synchronizers for SW2 and SW1:SW0",
+          "port_directions": { "select_in": "input", "enable_in": "input", "select_sync": "output", "enable_sync": "output" },
+          "connections": { "select_in": [2,3], "enable_in": [4], "select_sync": [100,101], "enable_sync": [102] }
+        },
+        "axis_ready_valid_controller": {
+          "type": "AXIS ready/valid controller",
+          "port_directions": {
+            "s_valid": "input", "m_ready": "input", "fir_selected_valid": "input",
+            "s_ready": "output", "m_valid": "output"
+          },
+          "connections": {
+            "s_valid": [42], "m_ready": [83], "fir_selected_valid": [170],
+            "s_ready": [43], "m_valid": [82]
+          }
+        },
+        "stereo_frame_split": {
+          "type": "right/left sample splitter using TLAST",
+          "port_directions": { "axis_word": "input", "tlast": "input", "right_sample": "output", "left_sample": "output" },
+          "connections": {
+            "axis_word": [10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33],
+            "tlast": [44],
+            "right_sample": [110,111,112,113,114,115,116,117],
+            "left_sample": [120,121,122,123,124,125,126,127]
+          }
+        },
+        "right_lpf": {
+          "type": "FIR0 low-pass, right",
+          "port_directions": { "sample_in": "input", "sample_out": "output" },
+          "connections": { "sample_in": [110,111,112,113,114,115,116,117], "sample_out": [130,131,132,133,134,135,136,137] }
+        },
+        "right_hpf": {
+          "type": "FIR1 high-pass, right",
+          "port_directions": { "sample_in": "input", "sample_out": "output" },
+          "connections": { "sample_in": [110,111,112,113,114,115,116,117], "sample_out": [138,139,140,141,142,143,144,145] }
+        },
+        "right_bpf": {
+          "type": "FIR2 band-pass, right",
+          "port_directions": { "sample_in": "input", "sample_out": "output" },
+          "connections": { "sample_in": [110,111,112,113,114,115,116,117], "sample_out": [146,147,148,149,150,151,152,153] }
+        },
+        "right_bsf": {
+          "type": "FIR3 band-stop, right",
+          "port_directions": { "sample_in": "input", "sample_out": "output" },
+          "connections": { "sample_in": [110,111,112,113,114,115,116,117], "sample_out": [154,155,156,157,158,159,160,161] }
+        },
+        "right_filter_select_mux": {
+          "type": "4:1 mux selected by SW1:SW0",
+          "port_directions": { "lp": "input", "hp": "input", "bp": "input", "bs": "input", "sel": "input", "y": "output" },
+          "connections": {
+            "lp": [130,131,132,133,134,135,136,137], "hp": [138,139,140,141,142,143,144,145],
+            "bp": [146,147,148,149,150,151,152,153], "bs": [154,155,156,157,158,159,160,161],
+            "sel": [100,101], "y": [162,163,164,165,166,167,168,169]
+          }
+        },
+        "left_lpf": {
+          "type": "FIR0 low-pass, left",
+          "port_directions": { "sample_in": "input", "sample_out": "output" },
+          "connections": { "sample_in": [120,121,122,123,124,125,126,127], "sample_out": [230,231,232,233,234,235,236,237] }
+        },
+        "left_hpf": {
+          "type": "FIR1 high-pass, left",
+          "port_directions": { "sample_in": "input", "sample_out": "output" },
+          "connections": { "sample_in": [120,121,122,123,124,125,126,127], "sample_out": [238,239,240,241,242,243,244,245] }
+        },
+        "left_bpf": {
+          "type": "FIR2 band-pass, left",
+          "port_directions": { "sample_in": "input", "sample_out": "output" },
+          "connections": { "sample_in": [120,121,122,123,124,125,126,127], "sample_out": [246,247,248,249,250,251,252,253] }
+        },
+        "left_bsf": {
+          "type": "FIR3 band-stop, left",
+          "port_directions": { "sample_in": "input", "sample_out": "output" },
+          "connections": { "sample_in": [120,121,122,123,124,125,126,127], "sample_out": [254,255,256,257,258,259,260,261] }
+        },
+        "left_filter_select_mux": {
+          "type": "4:1 mux selected by SW1:SW0",
+          "port_directions": { "lp": "input", "hp": "input", "bp": "input", "bs": "input", "sel": "input", "y": "output" },
+          "connections": {
+            "lp": [230,231,232,233,234,235,236,237], "hp": [238,239,240,241,242,243,244,245],
+            "bp": [246,247,248,249,250,251,252,253], "bs": [254,255,256,257,258,259,260,261],
+            "sel": [100,101], "y": [262,263,264,265,266,267,268,269]
+          }
+        },
+        "filtered_frame_reassembler": {
+          "type": "right/left AXIS frame reassembler",
+          "port_directions": { "right": "input", "left": "input", "axis_word": "output", "tlast": "output", "valid": "output" },
+          "connections": {
+            "right": [162,163,164,165,166,167,168,169],
+            "left": [262,263,264,265,266,267,268,269],
+            "axis_word": [270,271,272,273,274,275,276,277],
+            "tlast": [278],
+            "valid": [170]
+          }
+        },
+        "filter_enable_bypass_mux": {
+          "type": "bypass mux, SW2=0 passes input",
+          "port_directions": { "bypass_word": "input", "filtered_word": "input", "enable": "input", "word_out": "output" },
+          "connections": {
+            "bypass_word": [10,11,12,13,14,15,16,17],
+            "filtered_word": [270,271,272,273,274,275,276,277],
+            "enable": [102],
+            "word_out": [50,51,52,53,54,55,56,57]
+          }
+        },
+        "tlast_bypass_mux": {
+          "type": "TLAST follows bypass or filtered frame",
+          "port_directions": { "bypass_tlast": "input", "filtered_tlast": "input", "enable": "input", "tlast_out": "output" },
+          "connections": { "bypass_tlast": [44], "filtered_tlast": [278], "enable": [102], "tlast_out": [84] }
+        }
+      }
+    }
+  }
+}

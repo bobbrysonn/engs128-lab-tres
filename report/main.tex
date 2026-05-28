@@ -1,0 +1,244 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{listings}
+
+\graphicspath{{figures/}}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    columns=fullflexible,
+    frame=single
+}
+
+\newcommand{\placeholderfigure}[3]{
+\begin{figure}[H]
+    \centering
+    \IfFileExists{figures/#2}{
+        \includegraphics[width=0.86\textwidth]{#2}
+    }{
+        \fbox{
+            \begin{minipage}[c][2.1in][c]{0.86\textwidth}
+                \centering
+                \textbf{Placeholder: #1}\\[0.5em]
+                Add image file: \texttt{#2}
+            \end{minipage}
+        }
+    }
+    \caption{#3}
+    \label{fig:#1}
+\end{figure}
+}
+
+\title{ENGS 128 Lab 3: Streaming Audio DSP}
+\author{
+Bob Moriasi\\
+\href{https://github.com/bobbrysonn/engs128-lab-tres}{github.com/bobbrysonn/engs128-lab-tres}
+}
+
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+
+This lab implemented a real-time streaming audio DSP system on the Zybo Z7-20. The design extends the Lab 2 AXI Stream audio path by inserting a selectable stereo FIR filtering block between two AXI Stream FIFOs. Four FIR Compiler IP filters were generated from MATLAB coefficients: low-pass, high-pass, band-pass, and band-stop. The design also adds an AXI-controlled DDS source for repeatable tone testing and then restores the codec ADC path so the final system can filter either DDS-generated tones or live audio input. This report documents the paper designs, RTL implementation, simulation evidence, block design integration, hardware behavior, and post-lab analysis.
+
+\section{Task 1: AXI Stream FIR Wrapper and DDS Validation Path}
+
+\subsection{Design Description}
+
+Task 1 adds the core DSP block. The AXI Stream FIR wrapper accepts the same stereo sample convention used by the Lab 2 I\textsuperscript{2}S wrapper: the right channel is sent first with \texttt{TLAST = 0}, followed by the left channel with \texttt{TLAST = 1}. Inside the wrapper, the 24-bit audio samples are separated from the 32-bit AXI Stream words and routed through two instances of the selected FIR filter, one for the right channel and one for the left channel.
+
+The filter select inputs choose one of four FIR Compiler IP blocks:
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+\texttt{SW1:SW0} & Filter & Intended response \\
+\midrule
+\texttt{00} & Low-pass & Passes low frequencies and attenuates high frequencies \\
+\texttt{01} & High-pass & Attenuates low frequencies and passes high frequencies \\
+\texttt{10} & Band-pass & Passes the middle band and attenuates frequencies outside it \\
+\texttt{11} & Band-stop & Attenuates the middle band and passes frequencies outside it \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\texttt{SW2} enables the filter path. When \texttt{SW2 = 0}, the wrapper bypasses the FIR filters and forwards the AXI Stream input directly to the output. When \texttt{SW2 = 1}, it waits for filtered right and left samples and emits the filtered stereo pair.
+
+\subsection{Paper Design and RTL}
+
+\placeholderfigure{task1-fir-paper}{task1_axis_fir_wrapper_paper_design.png}{Paper design for the AXI Stream FIR wrapper. The figure shows right \& left samples, four selectable FIR paths, filter enable bypass, and the output mux that preserves AXI Stream stereo ordering.}
+
+\placeholderfigure{task1-fir-elaborated}{task1_axis_fir_wrapper_elaborated.png}{Vivado elaborated RTL schematic for \texttt{axis\_fir\_wrapper}. The elaborated design shows the instantiated FIR Compiler blocks, filter select logic, ready/valid routing, and bypass path.}
+
+The elaborated schematic matches the paper design at the architectural level, but Vivado expands the implementation into lower-level muxes, registers, IP boundaries, and AXI Stream control logic. The most important comparison is that the same channel split, FIR-bank selection, bypass path, and output framing are present in both views, even though the generated schematic is less compact than the paper design.
+
+\subsection{Simulation Results}
+
+The full-path simulation is implemented in \texttt{tb\_lab3\_dsp\_path.vhd}. The testbench models the DDS source by updating the I\textsuperscript{2}S wrapper's DDS inputs at the 48 kHz DDS clock. The wrapper is placed in DDS-source mode, then its AXI Stream output is connected through:
+
+\begin{center}
+\texttt{DDS model -> AXIS Tx -> FIFO -> FIR -> FIFO -> AXIS Rx -> I\textsuperscript{2}S Tx}
+\end{center}
+
+This simulation verifies that the DDS-generated stereo samples move through the same FIFO/FIR/FIFO path used in hardware. Notable in the waveform are the repeated AXI Stream handshakes at each interface, the right/left \texttt{TLAST} , and the delayed filtered output after the FIR startup latency.
+
+\placeholderfigure{task1-sim-overview}{task1_lab3_dsp_path_waveform_overview.png}{Annotated overview waveform from \texttt{tb\_lab3\_dsp\_path.vhd}. The figure shows the DDS sample update, source AXI Stream handshakes, FIFO output, FIR output, final FIFO output, and the I\textsuperscript{2}S transmitter debug samples.}
+
+\placeholderfigure{task1-sim-fir-handshake}{task1_lab3_dsp_path_waveform_fir_handshake.png}{Zoomed simulation waveform around the FIR wrapper. The figure shows \texttt{s00\_axis\_tvalid/tready}, \texttt{m00\_axis\_tvalid/tready}, \texttt{TLAST}, and the latency between input stereo samples and filtered output samples.}
+
+\section{Task 2: Streaming Audio DSP Implementation}
+
+\subsection{Design Description}
+
+Task 2 restores the live codec ADC path while keeping the DDS controller as a selectable test source. The modified I\textsuperscript{2}S wrapper includes both the I\textsuperscript{2}S receiver and DDS sample inputs. The \texttt{audio\_source\_select\_i} input chooses which stereo samples feed the AXI Stream transmitter:
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Switch & Value & Source \\
+\midrule
+\texttt{SW3} & 0 & AXI DDS controller \\
+\texttt{SW3} & 1 & Codec ADC / live audio input \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The codec mute switch from Task 1 was removed as a user control for Task 2. The codec mute output is held unmuted, while \texttt{SW0}, \texttt{SW1}, and \texttt{SW2} remain dedicated to filter selection and filter enable.
+
+The final hardware datapath is:
+
+\begin{center}
+\texttt{DDS or Audio In -> I2S/AXIS wrapper -> FIFO -> FIR -> FIFO -> I\textsuperscript{2}S Tx -> Headphones}
+\end{center}
+
+\subsection{Paper Design and RTL}
+
+\placeholderfigure{task2-i2s-paper-updates}{task2_axis_i2s_wrapper_paper_updates.png}{Paper design update for the modified I\textsuperscript{2}S wrapper. The figure shows the DDS sample inputs, codec ADC sample path, \texttt{SW3} source mux, AXI Stream transmitter FSM, AXI Stream receiver FSM, and I\textsuperscript{2}S transmitter.}
+
+\placeholderfigure{task2-i2s-elaborated}{task2_axis_i2s_wrapper_elaborated.png}{Vivado elaborated RTL schematic for the modified \texttt{axis\_i2s\_wrapper}.}
+
+The modified I\textsuperscript{2}S wrapper schematic should primarily differ from the Lab 2 version by the added DDS input path and the \texttt{audio\_source\_select\_i} mux. The original receiver, transmitter, AXI Stream FSMs, and clock-domain crossing structure remain conceptually the same, while the generated schematic shows the implementation details that are abstracted away in the paper design.
+
+\subsection{Block Design and Hardware Integration}
+
+\placeholderfigure{task2-final-block-design}{task2_final_block_design.png}{Final Vivado block design for Task 2. The diagram shows the Zynq PS, AXI IIC, AXI DDS, I\textsuperscript{2}S wrapper, two AXI Stream FIFOs, FIR wrapper, switch inputs, clocking, reset, and System ILA probes.}
+
+The physical switch mapping for the final design is:
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Switch & Signal & Function \\
+\midrule
+\texttt{SW0} & \texttt{filter\_select\_i\_0[0]} & Filter select bit 0 \\
+\texttt{SW1} & \texttt{filter\_select\_i\_0[1]} & Filter select bit 1 \\
+\texttt{SW2} & \texttt{filter\_enable\_i\_0} & Filter enable / passthrough select \\
+\texttt{SW3} & \texttt{audio\_source\_select\_i\_0} & DDS versus live audio input \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Hardware Validation}
+
+The hardware was validated first with the DDS source because the DDS provides stable test tones. With \texttt{SW3 = 0}, changing the DDS phase increment changed the output tone frequency. With \texttt{SW2 = 0}, the tone passed through unfiltered. With \texttt{SW2 = 1}, the four filter positions produced the expected frequency-dependent changes in loudness. The same filter controls were then tested with live audio input by setting \texttt{SW3 = 1}.
+
+\placeholderfigure{task2-dds-uart}{task2_dds_uart_output.png}{UART output from the Vitis DDS control application. The output shows codec initialization and accepted DDS phase increment values used for hardware filter testing.}
+
+\section{Updates from Labs 1 and 2}
+
+The Lab 1 I\textsuperscript{2}S receiver, I\textsuperscript{2}S transmitter, and audio clock generator were reused as the codec-facing side of the design. Their basic serial audio behavior did not change, but they are now used inside a larger wrapper that can feed either codec ADC samples or DDS samples into the AXI Stream path. The Lab 2 AXI Stream FIFO was also reused as the buffering element before and after the FIR wrapper.
+
+The largest Lab 2 update was to \texttt{axis\_i2s\_wrapper}. In Lab 2, it streamed codec ADC samples to AXI and accepted AXI samples for playback. In Lab 3, it additionally exposes \texttt{left\_dds\_data\_i}, \texttt{right\_dds\_data\_i}, \texttt{dds\_clk\_o}, and \texttt{audio\_source\_select\_i}. The source select signal chooses between the DDS test source and the codec ADC source before the AXI Stream transmitter FSM. The codec mute output is held unmuted for Task 2 so that \texttt{SW3} can be used as the lab-required DDS/audio-input selector.
+
+The Lab 2 DMA and packetizer path were removed from the active Lab 3 hardware path since Lab 3 focuses on continuous streaming DSP, and so the final stream path uses two AXI Stream FIFOs around the FIR wrapper instead of routing audio through AXI DMA.
+
+\section{Implementation Results}
+
+\placeholderfigure{synthesis-messages}{synthesis_vivado_messages.png}{Vivado synthesis Messages panel with Info messages hidden. The remaining warnings are mostly from generated IP, out-of-context block-design runs, unused optional ports, and logic that Vivado safely optimized away.}
+
+\placeholderfigure{implementation-messages}{implementation_vivado_messages.png}{Vivado implementation Messages panel with Info messages hidden. The remaining implementation messages are reviewed below and did not prevent timing closure or bitstream generation.}
+
+\placeholderfigure{implementation-timing}{implementation_timing_summary.png}{Final implemented timing summary. The design met timing with positive setup, hold, and pulse-width slack.}
+
+\placeholderfigure{implementation-utilization}{implementation_utilization_summary.png}{Final utilization summary for the implemented design. The design uses a modest fraction of LUTs, registers, BRAM, and DSP resources on the Zybo Z7-20.}
+
+The synthesis Messages panel contains many warnings because Vivado synthesizes the generated block-design IP out of context. Most of these warnings are benign for this design. The unconnected or no-load port warnings come from optional IP ports and unused AXI sideband signals that are not needed by the active audio datapath. The unused sequential-element warnings indicate that Vivado removed registers whose outputs do not affect any used logic. Similarly, the repeated ``parallel synthesis criteria is not met'' warnings are synthesis-flow optimization messages rather than functional errors.
+
+The DDS warning that the phase-increment register is trimmed from 32 bits to 12 bits is also expected because the DDS lookup table is limited to 2\textsuperscript{12} samples. The unused AXI FIFO \texttt{tstrb[3]} warnings are benign because the design carries 24-bit audio samples inside 32-bit AXI Stream words and does not use every byte strobe bit for filtering or playback. The IP cache warning is a Vivado cache-generation issue and does not change the generated netlist used for implementation.
+
+The implementation run reports two critical warnings related to clock-buffer handling: Vivado removed a redundant input buffer and ignored an \texttt{IBUF\_LOW\_PWR} constraint because the constrained net is not directly connected to a top-level port after the clock wizard insertion. These warnings are benign because the implemented clock network still routed successfully and the timing report shows that all user-specified timing constraints were met. The remaining route-design warning asks for a bus-skew report, but it is not accompanied by a setup, hold, or pulse-width failure in the final timing summary.
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Resource & Used & Available & Utilization \\
+\midrule
+Slice LUTs & 8493 & 53200 & 15.96\% \\
+Slice Registers & 11370 & 106400 & 10.69\% \\
+Block RAM Tiles & 34 & 140 & 24.29\% \\
+DSPs & 8 & 220 & 3.64\% \\
+Bonded IOBs & 17 & 125 & 13.60\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The final routed design met timing. The timing summary reported WNS = 0.164 ns, TNS = 0.000 ns, WHS = 0.016 ns, THS = 0.000 ns, WPWS = 2.000 ns, and TPWS = 0.000 ns. No timing failures remained.
+
+The reported worst setup path was inside the FIFO after the FIR wrapper, from \texttt{axis\_fifo\_dma\_to\_codec/inst/fifo\_inst/wp\_reg[2]} to an inferred distributed-RAM FIFO address input. This path had 0.164 ns of positive slack on the 125 MHz fabric clock. Its data path delay was dominated by routing rather than logic: 7.062 ns of route delay versus 0.456 ns of logic delay, with zero combinational logic levels reported. Since the design met timing, no additional pipelining or retiming was required. The critical path also did not pass through the FIR arithmetic itself, which suggests the FIR Compiler IP and the main AXI Stream control logic were not the limiting timing structures in the final routed design.
+
+The current design uses 34 of 140 block RAM tiles. The DDS lookup tables are limited to 2\textsuperscript{12} samples as required. A 4096-entry, 24-bit sine table stores 98,304 bits, which maps to roughly three RAMB36 blocks per table. Because the design has independent left and right DDS controllers, the DDS lookup storage accounts for roughly six RAMB36-equivalent tiles. If only the DDS lookup-table depth were increased and the rest of the design stayed fixed, the remaining BRAM budget would allow about 112 tiles for DDS lookup storage after reserving the non-DDS portion of the design. Scaling the current DDS storage by powers of two, a conservative largest practical depth would be 2\textsuperscript{16} samples per channel: this is 16 times the current table depth and would use about 96 BRAM tiles for the two DDS tables, keeping the total estimated BRAM use below the 140-tile device limit. A 2\textsuperscript{17}-sample table would require about twice that DDS storage and would exceed the available BRAM.
+
+\section{Post-Lab Discussion}
+
+\subsection{Methods}
+
+The design was developed incrementally. First, the DDS source was integrated so the filter path could be tested with stable, controllable tones. Next, the four FIR Compiler IP blocks were generated using the MATLAB coefficients and wrapped in a stereo AXI Stream FIR module. The wrapper was tested in bypass and filtered modes before being inserted between the two AXI Stream FIFOs. Finally, the live I\textsuperscript{2}S receiver path was restored and selected using \texttt{SW3}. This incremental process made debugging manageable because each layer had a known reference behavior before the next layer was added.
+
+The simulations supported this process by focusing on the streaming contracts that were most likely to cause integration bugs. The older Lab 2 simulations continued to verify the FIFO and I\textsuperscript{2}S/AXI Stream behavior. The new Lab 3 simulation checks the DDS-mode stream path through FIFO, FIR, FIFO, and I\textsuperscript{2}S transmit logic. This simulation is especially useful because it shows where \texttt{TVALID}, \texttt{TREADY}, and \texttt{TLAST} must line up around the FIR latency. The simulation focused on VHDL module behavior rather than every detail of the Vivado block-design top-level integration. In the future, I would add a small top-level port smoke test or ILA probe plan earlier to verify that physical switch inputs are actually reaching the intended wrapper ports.
+
+\subsection{Challenges and Resolutions}
+
+The main challenges were AXI Stream routing, stale block-design wrapper generation, and making the switch controls reach the correct hardware. At one point, the saved block design had the filter ports made external, but the active top-level HDL wrapper was still an imported Lab 2 wrapper that did not expose those ports. This caused \texttt{SW3} mute to work while the filter switches appeared ineffective. Regenerating the block-design wrapper and updating the top-level ports fixed the issue. A temporary silence diagnostic in the FIR wrapper confirmed that \texttt{SW2}, \texttt{SW1}, and \texttt{SW0} reached the fabric correctly.
+
+Another challenge was keeping the Task 1 and Task 2 switch meanings straight. In Task 1, \texttt{SW3} was used for mute. In Task 2, the lab requires \texttt{SW3} to select between DDS and live audio input. The final block design therefore ties the mute-enable input low and hard-codes the codec mute output high, leaving \texttt{SW3} dedicated to audio source selection.
+
+\subsection{Results}
+
+The final system worked in both DDS and live-audio modes. DDS testing made the filter behavior easy to hear because individual tone frequencies could be compared against the filter passbands and stopbands. Live audio passthrough also worked, and \texttt{SW3} correctly selected between DDS input and codec ADC input. The filters produced the expected qualitative effects: the low-pass filter reduced high-frequency content, the high-pass filter reduced bass and low voice content, the band-pass filter emphasized a narrower region, and the band-stop filter removed part of the middle band while leaving low and high content.
+
+\subsection{DDS Controller and Datapath}
+
+The AXI-Lite register interface, address decoding, and phase-increment registers are controller logic because they decide how software configuration affects the DDS. The phase accumulator, sine lookup table, and sample output registers are datapath logic because they transform the configured phase increment into audio samples. Separating these roles made the DDS easy to integrate with the Zynq PS while keeping the audio sample generation in the PL.
+
+\subsection{AXI Interfaces}
+
+AXI is useful because it provides standard interfaces between the PS, custom PL modules, and Xilinx IP. AXI-Lite was used for low-bandwidth memory-mapped control of the DDS and codec-related peripherals. AXI Stream was used for audio sample movement because the samples form an ordered stream without addresses. Compared with bare custom wires, AXI makes the design easier to connect to existing IP and easier to debug with Vivado tools. The tradeoff is that AXI requires careful handling of ready/valid handshakes and sideband signals such as \texttt{TLAST}.
+
+\subsection{Hierarchy}
+
+Hierarchy kept the design understandable. The DDS, I\textsuperscript{2}S wrapper, AXI Stream FIFOs, and FIR wrapper each have a clear role, and the block design connects these roles at a higher level. This made debugging easier because failures could be isolated to source generation, stream buffering, filtering, sink playback, or PS control. The design could be improved further by making the source selection and filter selection controls more explicitly documented in the block design, and by reducing stale generated files from older labs.
+
+\subsection{Filters and Streaming DSP}
+
+Digital filters are useful because they let a system emphasize or suppress parts of a signal based on frequency content. An FIR filter implemented on an FPGA consists of delay elements, coefficient multipliers, and an adder tree or accumulator structure. Streaming DSP is fast in hardware because each new sample can move through a pipelined datapath while previous samples are still being processed. This avoids the overhead of moving every sample through software loops on the processor and allows the PL to process audio continuously at the sample rate.
+
+\section{Conclusion}
+
+This lab implemented a selectable real-time FIR filtering system for stereo audio. The final design can use either AXI DDS tones or live codec input, stream samples through two AXI Stream FIFOs and a selectable FIR wrapper, and play the result through the codec output. Hardware testing confirmed that source selection, passthrough, and filter selection all worked. The design also met timing and used a reasonable fraction of the Zybo Z7-20 resources.
+
+\end{document}
