@@ -81,11 +81,11 @@ The filter select inputs choose one of four FIR Compiler IP blocks:
 
 \subsection{Paper Design and RTL}
 
-\placeholderfigure{task1-fir-paper}{task1_axis_fir_wrapper_paper_design.png}{Paper design for the AXI Stream FIR wrapper. The figure shows right \& left samples, four selectable FIR paths, filter enable bypass, and the output mux that preserves AXI Stream stereo ordering.}
+\placeholderfigure{task1-fir-paper}{task1_axis_fir_wrapper_paper_design.png}{Paper design for the AXI Stream FIR wrapper. The figure shows right \& left samples, four selectable FIR paths, filter enable bypass, and the output mux.}
 
-\placeholderfigure{task1-fir-elaborated}{task1_axis_fir_wrapper_elaborated.png}{Vivado elaborated RTL schematic for \texttt{axis\_fir\_wrapper}. The elaborated design shows the instantiated FIR Compiler blocks, filter select logic, ready/valid routing, and bypass path.}
+\placeholderfigure{task1-fir-elaborated}{task1_axis_fir_wrapper_elaborated.png}{Vivado elaborated RTL schematic for \texttt{axis\_fir\_wrapper}. The elaborated design is a bit dense, but shows the instantiated FIR Compiler blocks, filter select logic.}
 
-The elaborated schematic matches the paper design at the architectural level, but Vivado expands the implementation into lower-level muxes, registers, IP boundaries, and AXI Stream control logic. The most important comparison is that the same channel split, FIR-bank selection, bypass path, and output framing are present in both views, even though the generated schematic is less compact than the paper design.
+The elaborated schematic matches the paper design at the architectural level, but Vivado expands the implementation into lower-level muxes, registers, IP boundaries, and AXI Stream control logic. 
 
 \subsection{Simulation Results}
 
@@ -97,9 +97,9 @@ The full-path simulation is implemented in \texttt{tb\_lab3\_dsp\_path.vhd}. The
 
 This simulation verifies that the DDS-generated stereo samples move through the same FIFO/FIR/FIFO path used in hardware. Notable in the waveform are the repeated AXI Stream handshakes at each interface, the right/left \texttt{TLAST} , and the delayed filtered output after the FIR startup latency.
 
-\placeholderfigure{task1-sim-overview}{task1_lab3_dsp_path_waveform_overview.png}{Annotated overview waveform from \texttt{tb\_lab3\_dsp\_path.vhd}. The figure shows the DDS sample update, source AXI Stream handshakes, FIFO output, FIR output, final FIFO output, and the I\textsuperscript{2}S transmitter debug samples.}
+\placeholderfigure{task1-sim-overview}{annotated_full_dsp_scope.png}{Simulation waveform from \texttt{tb\_lab3\_dsp\_path.vhd} showing the DDS-driven audio path through the I\textsuperscript{2}S wrapper, AXI Stream FIFO, FIR wrapper, second FIFO, and I\textsuperscript{2}S transmit path. The waveform confirms active audio clocking, periodic sample-frame timing, changing DDS samples, FIR startup latency, and mostly attenuated low-pass output for the selected test tone.}
 
-\placeholderfigure{task1-sim-fir-handshake}{task1_lab3_dsp_path_waveform_fir_handshake.png}{Zoomed simulation waveform around the FIR wrapper. The figure shows \texttt{s00\_axis\_tvalid/tready}, \texttt{m00\_axis\_tvalid/tready}, \texttt{TLAST}, and the latency between input stereo samples and filtered output samples.}
+\placeholderfigure{task1-sim-fir-handshake}{annotated_axi_fir_scope.png}{Waveform around the FIFO–FIR–FIFO section showing TVALID, TREADY, TLAST, FIR output data, and handshake counters. The trace confirms that samples are transferred through the stream chain correctly, with filtered output appearing after FIR latency and with small nonzero output values in the low-pass configuration.}
 
 \section{Task 2: Streaming Audio DSP Implementation}
 
@@ -132,7 +132,7 @@ The final hardware datapath is:
 
 \placeholderfigure{task2-i2s-elaborated}{task2_axis_i2s_wrapper_elaborated.png}{Vivado elaborated RTL schematic for the modified \texttt{axis\_i2s\_wrapper}.}
 
-The modified I\textsuperscript{2}S wrapper schematic should primarily differ from the Lab 2 version by the added DDS input path and the \texttt{audio\_source\_select\_i} mux. The original receiver, transmitter, AXI Stream FSMs, and clock-domain crossing structure remain conceptually the same, while the generated schematic shows the implementation details that are abstracted away in the paper design.
+The modified I\textsuperscript{2}S wrapper schematic differs from the Lab 2 version by the added DDS input path and the \texttt{audio\_source\_select\_i} mux. The original receiver, transmitter, AXI Stream FSMs, remain conceptually the same.
 
 \subsection{Block Design and Hardware Integration}
 
